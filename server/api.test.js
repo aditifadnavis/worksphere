@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+process.env.DB_FILE = ':memory:';
+const { app } = await import('./app.js');
+test('each role can only use its own routes', async () => {
+  const server = app.listen(0), url = `http://localhost:${server.address().port}/api`;
+  const call = (path, cookie, body, method = body ? 'POST' : 'GET') => fetch(url + path, { method, headers: { 'Content-Type': 'application/json', cookie: cookie || '' }, body: body && JSON.stringify(body) });
+  const login = async r => (await call('/login', '', { email: `${r}@demo.com`, password: 'Demo@123' })).headers.get('set-cookie').split(';')[0];
+  const [admin, manager, employee] = [await login('admin'), await login('manager'), await login('employee')];
+  const expect = async (status, ...a) => assert.equal((await call(...a)).status, status, a[0]);
+  await expect(401, '/manager/data');
+  await expect(403, '/manager/data', employee);
+  await expect(403, '/employee/tasks', manager);
+  await expect(403, '/admin/users', manager);
+  await expect(200, '/admin/users', admin);
+  await expect(201, '/manager/projects', manager, { name: 'Site' });
+  await expect(201, '/manager/tasks', manager, { title: 'A', project_id: 1, assignee_id: 3, priority: 'High' });
+  await expect(200, '/employee/tasks/1', employee, { status: 'Done' }, 'PATCH');
+  await expect(201, '/tasks/1/comments', employee, { body: 'Finished' });
+  await expect(404, '/tasks/1/comments', admin);
+  server.close();
+});
